@@ -13,13 +13,15 @@
 #include "irc/parser.hpp"
 namespace ParserUtils
 {
-    //Avanza hasta el siguiente espacio
+    /// Advance position past consecutive ASCII spaces. On return it points to the next
+    /// token, or to line.size() if only spaces remain.
     void skipSpaces(const std::string &line, std::string::size_type &position)
     {
         while (position < line.size() && line[position] == ' ')
             position++;
     }
-    //Lee palabra
+    /// Starting at position, return the text up to the next space or end of line. Leave
+    /// position at that boundary so the caller can skip separators before reading again.
     std::string readWord(const std::string &line, std::string::size_type &position)
     {
         std::string::size_type start = position;
@@ -27,7 +29,9 @@ namespace ParserUtils
             position++;
         return line.substr(start, position - start);
     }
-    //Hace uppercase al comando para evitar errores
+    /// Normalize ASCII letters in the supplied command in place so handlers can compare
+    /// against uppercase names. Apply this to the command alone to preserve parameter
+    /// spelling.
     void upperCaseCommand(std::string &command)
     {
         for (std::string::size_type i = 0; i < command.size(); i++)
@@ -38,9 +42,10 @@ namespace ParserUtils
            
     }
 }
-// Separa el prefijo opcional, el comando y sus parámetros.
-// Un ':' al inicio de un parámetro convierte todo lo restante
-// en un único parámetro, conservando sus espacios.
+/// Pass one complete line with its CRLF removed. On success, message contains the optional
+/// prefix without its colon, the uppercase command and its parameters. A colon starting a
+/// parameter preserves the rest as one string, including spaces. Each call resets the
+/// previous result. If it returns false, skip this line.
 bool parseLine(const std::string &line, IrcMessage &message)
 {
     std::string::size_type i = 0;

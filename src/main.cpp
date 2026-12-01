@@ -1,6 +1,8 @@
-#include "Server.hpp"
-#include "Client.hpp"
+#include "irc/Server.hpp"
+#include "irc/Client.hpp"
 
+/// Pass the port argument as a string. Returns 0 for decimal digits representing a port
+/// from 1024 through 65535, or prints a diagnostic and returns 1.
 int check_port(char *port)
 {
     for (size_t i = 0; i < strlen(port); i++)
@@ -19,6 +21,8 @@ int check_port(char *port)
     return (0);
 }
 
+/// Start with ./ircserv <port> <password>. After validating the arguments, install the
+/// shutdown signal handlers and enter the server event loop.
 int main(int argc, char *argv[]) 
 {
     if (argc != 3)

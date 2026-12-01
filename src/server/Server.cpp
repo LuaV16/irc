@@ -6,22 +6,27 @@
 /*   By: cdaureo- <cdaureo-@student.42madrid.com    +#+  +:+       +#+        */
 /*                                                +#+#+#+#+#+   +#+           */
 /*   Created: 2026/11/17 17:33:37 by cdaureo-          #+#    #+#             */
-/*   Updated: 2026/11/17 18:02:28 by cdaureo-         ###   ########.fr       */
+/*   Updated: 2026/12/01 17:35:52 by cdaureo-         ###   ########.fr       */
 /*                                                                            */
 /* ************************************************************************** */
 
-#include "Server.hpp"
-#include "Client.hpp"
+#include "irc/Server.hpp"
+#include "irc/Client.hpp"
 #include "irc/parser.hpp"
 
 volatile sig_atomic_t Server::stopFlag = 0;
 
+/// Request a graceful stop when a shutdown signal arrives. The handler sets a flag so the
+/// event loop can close connections outside the signal handler.
 void Server::signalHandler(int signum)
 {
     (void)signum;
     Server::stopFlag = 1;
 }
 
+/// Look up an active client by socket descriptor. Returns NULL for an unknown descriptor.
+/// The pointer refers into clientList and can be invalidated by accepting or removing
+/// clients.
 Client *Server::getClient(int clientFd)
 {
     for (size_t i = 0; i < clientList.size(); i++)
@@ -32,11 +37,14 @@ Client *Server::getClient(int clientFd)
     return NULL;
 }
 
+/// Create a nonblocking IPv4 listener on port and retain password for PASS checks.
+/// Construction prepares the listener for polling and throws a runtime error if socket
+/// setup fails. Call runServer() to start serving.
 Server::Server(int port, const std::string& password): port(port), password(password)
 {
     int reuseAddress = 1;
     sockaddr_in serverAddress = {}; // Structure that holds the server's address information
-    struct pollfd pollFd = {}; // Structure for polling the server socket
+    struct pollfd pollFd = {};  // Structure for polling the server socket
 
     serverAddress.sin_family = AF_INET; // IPv4
     serverAddress.sin_addr.s_addr = htonl(INADDR_ANY); // Accepts connections from any IP address
@@ -77,11 +85,18 @@ Server::Server(int port, const std::string& password): port(port), password(pass
     pollFds.push_back(pollFd); // Add the server socket to the vector of poll file descriptors
 }
 
+/// Close the listener and active connections through closeServer(). This also handles
+/// destruction after the event loop has already shut down.
 Server::~Server()
 {
+    /// Close the listener and all tracked client sockets, then clear the poll and client
+    /// lists. Queued bytes are discarded when their client state is destroyed.
     closeServer();
 }   
 
+/// Remove the descriptor from both clientList and the poll set. The caller closes the
+/// socket separately. Erasing a vector entry invalidates references to it and to later
+/// entries.
 void Server::removeClientFd(int clientFd)
 {
     for (size_t i = 0; i < clientList.size() ; i++)
@@ -102,6 +117,8 @@ void Server::removeClientFd(int clientFd)
     }
 }
 
+/// Close the listener and all tracked client sockets, then clear the poll and client lists.
+/// Queued bytes are discarded when their client state is destroyed.
 void Server::closeServer()
 {
     for (size_t i = 0; i < clientList.size() ; i++)
@@ -119,6 +136,8 @@ void Server::closeServer()
     pollFds.clear();
 }
 
+/// Call when poll marks the listening socket readable. Accept one connection, set its
+/// socket nonblocking and register it for input with fresh client state.
 void Server::acceptNewConnection()
 {
     Client client;
@@ -158,78 +177,60 @@ void Server::acceptNewConnection()
     std::cout << "New client connected: " << clientFd << std::endl;
 }
 
+/// Close an active socket, log reason and remove its client and poll entries. Its nickname
+/// becomes available immediately. Discard any pointer to the removed client.
+void Server::disconnectClient(int clientFd, const std::string &reason)
+{
+    std::cout << "[ Client " << clientFd << " disconnected: " << reason << " ]" << std::endl;
+    close(clientFd);
+    /// Remove the descriptor from both clientList and the poll set. The caller closes the
+    /// socket separately. Erasing a vector entry invalidates references to it and to later
+    /// entries.
+    removeClientFd(clientFd);
+}
+
+/// Call on a readable client descriptor. Buffer incoming bytes and process every complete
+/// CRLF line in order. EOF or QUIT removes the client, so recheck the descriptor before
+/// handling another event for it.
 void Server::handleClientData(int clientFd)
 {
     char buffer[1024];
-    ssize_t bytesRead;
-    Client *client = NULL;
-
-    for (size_t i = 0; i < clientList.size(); i++)
-    {
-        if (clientList[i].getFd() == clientFd)
-        {
-            client = &clientList[i];
-            break;
-        }
-    }
+    Client *client = getClient(clientFd);
     if (client == NULL)
+        return;
+
+    ssize_t bytesRead = recv(clientFd, buffer, sizeof(buffer), 0);
+    if (bytesRead == -1)
+        return;
+    if (bytesRead == 0)
     {
-        std::cerr << RED << "Client not found for fd: " << clientFd << RESET << std::endl;
-        return ;
+        disconnectClient(clientFd, "Connection closed");
+        return;
     }
 
-    bytesRead = recv(clientFd, buffer, sizeof(buffer) - 1, 0);
-    std::cerr << "[DEBUG] bytes recibidos: " << bytesRead << std::endl;
-    if (bytesRead == -1)
+    client->appendInputBuffer(std::string(buffer, bytesRead));
+    while (client->hasCompleteLine())
     {
-        std::cerr << "Error reading from client " << clientFd << ": " << strerror(errno) << std::endl;
-        return ;
-    }
-    else if (bytesRead == 0) // Client disconnected
-    {
-        std::cout << RED << "[ Client " << clientFd << " disconnected ]" << RESET << std::endl;
-        close(clientFd);
-        removeClientFd(clientFd);
-    }
-    else // Data received from client
-    {
-        client->appendInputBuffer(std::string(buffer, bytesRead));
-          std::cerr << "[DEBUG] linea completa: "
-            << client->hasCompleteLine() << std::endl;
-        while (client->hasCompleteLine())
+        IrcMessage message;
+        // A line can contain a PASS argument. Keep raw input out of the log.
+        if (!parseLine(client->getCompleteLine(), message))
+            continue;
+        if (message.command == "QUIT")
         {
-            std::string line = client->getCompleteLine();
-            IrcMessage message;
-            bool parsed = parseLine(line, message);
-            /**
-            *    std::cerr << "[DEBUG] parser: " << parsed 
-            *    << " Destinatario, " << message.params[0]
-            *    << ", comando: [" << message.command << "]"
-            *    << ", parametros: " << message.params.size()
-            *    << std::endl;
-            **/
-            //Ignora lineas vacias
-            if (!parsed)
-                continue;
-            if(message.command == "PING")
-            {
-                if (message.params.empty() || message.params[0].empty())
-                {
-                    queueClientOutput(
-                     clientFd,
-                     ":ircserv 409 * :No origin specified\r\n");
-                    continue;
-                }
-                    queueClientOutput(
-                    clientFd,
-                    ":ircserv PONG ircserv :" + message.params[0] + "\r\n"
-          );
-            }
+            std::string reason = message.params.empty() ? "Client Quit" : message.params[0];
+
+            // Erasing the client invalidates this pointer. Return immediately after closing.
+            disconnectClient(clientFd, reason);
+            return;
         }
+        dispatchCommand(*client, message);
     }
 }
 
-void Server::queueClientOutput(int clientFd, const std::string &message) // Function to send a message to a client
+/// Pass an active client descriptor and a complete IRC reply including its final CRLF. This
+/// appends bytes in order and enables POLLOUT. The event loop sends them later. An unknown
+/// descriptor has no effect.
+void Server::queueClientOutput(int clientFd, const std::string &message)
 {
     for (size_t i = 0; i < clientList.size(); i++)
     {
@@ -249,12 +250,12 @@ void Server::queueClientOutput(int clientFd, const std::string &message) // Func
     }
 }
 
+/// Call on a writable client descriptor. Send queued bytes, retaining any suffix after a
+/// partial write. An empty queue disables writable events and a send error closes and
+/// removes the client.
 void Server::handleClientOutput(int clientFd)
 {
     Client *client = NULL;
-    std::cerr << "[DEBUG] entrando en handleClientOutput"
-                << std::endl;
-
     for (size_t i = 0; i < clientList.size(); i++)
     {
         if (clientList[i].getFd() == clientFd)
@@ -294,6 +295,9 @@ void Server::handleClientOutput(int clientFd)
     }
 }
 
+/// Enter the blocking poll loop after construction. It accepts connections and handles
+/// ready client sockets until shutdown is requested. It closes the server on normal exit
+/// and throws on an unrecoverable poll error.
 void Server::runServer()
 {
 
@@ -363,6 +367,8 @@ void Server::runServer()
                 i++;
         }
     }
+    /// Close the listener and all tracked client sockets, then clear the poll and client
+    /// lists. Queued bytes are discarded when their client state is destroyed.
     closeServer();
 }
 

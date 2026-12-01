@@ -21,5 +21,9 @@ struct IrcMessage
     std::string command;
     std::vector<std::string> params; 
 };
+/// Pass one complete line with its CRLF removed. On success, message contains the optional
+/// prefix without its colon, the uppercase command and its parameters. A colon starting a
+/// parameter preserves the rest as one string, including spaces. Each call resets the
+/// previous result. If it returns false, skip this line.
 bool parseLine(const std::string &line, IrcMessage &message);
 #endif
