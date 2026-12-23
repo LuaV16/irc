@@ -3,15 +3,15 @@
 /*                                                        :::      ::::::::   */
 /*   Channel.hpp                                        :+:      :+:    :+:   */
 /*                                                    +:+ +:+         +:+     */
-/*   By: djareno <djareno@student.42madrid.com>     +#+  +:+       +#+        */
+/*   By: lvargas- <lvargas-@student.42madrid.com    +#+  +:+       +#+        */
 /*                                                +#+#+#+#+#+   +#+           */
 /*   Created: 2026/12/09 11:08:12 by djareno           #+#    #+#             */
-/*   Updated: 2026/12/10 12:46:36 by djareno          ###   ########.fr       */
+/*   Updated: 2026/12/23 17:45:54 by lvargas-         ###   ########.fr       */
 /*                                                                            */
 /* ************************************************************************** */
 
 #ifndef CHANNEL_HPP
-# define CHANNNEL_HPP
+# define CHANNEL_HPP
 
 #include <string>
 #include <vector>

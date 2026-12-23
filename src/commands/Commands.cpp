@@ -566,6 +566,5 @@ void Server::dispatchCommand(Client &client, const IrcMessage &message)
     else if (message.command == "MODE")
         handleMode(client, message);
     else
-        sendNumeric(client, "421", message.command + ":Unknown command");
-
+        sendNumeric(client, "421", message.command + " :Unknown command");
 }

@@ -6,7 +6,7 @@
 /*   By: lvargas- <lvargas-@student.42madrid.com    +#+  +:+       +#+        */
 /*                                                +#+#+#+#+#+   +#+           */
 /*   Created: 2026/11/17 17:33:37 by cdaureo-          #+#    #+#             */
-/*   Updated: 2026/12/23 17:43:35 by lvargas-         ###   ########.fr       */
+/*   Updated: 2026/12/23 17:45:45 by lvargas-         ###   ########.fr       */
 /*                                                                            */
 /* ************************************************************************** */
 
@@ -148,17 +148,7 @@ void Server::acceptNewConnection()
 
     clientFd = accept(serverSocket, (struct sockaddr *) &clientAddress, &clientAddressLen);
     if (clientFd == -1)
-    {
-        if (errno == EAGAIN || errno == EWOULDBLOCK) // No pending connections; this is not an error
-            return ;
-
-        if (errno == EINTR) // The accept call was interrupted by a signal; this is not an error
-            return ;
-
-        std::cerr << RED << "Error accepting new connection: " << strerror(errno) << RESET << std::endl;
         return ;
-    }
-
     if (fcntl(clientFd, F_SETFL, O_NONBLOCK) == -1) // All connections are set to non-blocking
     {
         close(clientFd);
