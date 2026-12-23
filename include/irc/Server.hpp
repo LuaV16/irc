@@ -2,6 +2,7 @@
 # define SERVER_HPP
 
 # include "irc/Client.hpp"
+# include "irc/Channel.hpp"
 # include <sys/socket.h> // For socket functions and structures
 # include <netinet/in.h> // For sockaddr_in struct
 # include <string>
@@ -15,6 +16,9 @@
 # include <csignal>
 # include <cerrno>
 # include <stdlib.h>
+# include <cctype>
+# include <sstream>
+# include <algorithm>
 
 
 # define GRE "\033[1;32m"
@@ -72,6 +76,7 @@ class Server {
         std::string password;
         std::vector<pollfd> pollFds;
         std::vector<Client> clientList;
+        std::vector<Channel> channelList;
 
         /// Close an active socket, log reason and remove its client and poll entries. Its
         /// nickname becomes available immediately. Discard any pointer to the removed
@@ -121,6 +126,18 @@ class Server {
         /// recipient, 412 for empty text, or 401 for an unknown nickname.
         void handlePrivmsg(const Client &client, const IrcMessage &message);
 
+        Channel *findChannel(const std::string& name);
+        void    removeChannel(const std::string& name);
+        void    broadcastToChannel(Channel& channel, const std::string& message, int excludeFd);
+
+        void handleJoin(Client& client, const IrcMessage& message);
+        void handlePart(Client& client, const IrcMessage& message);
+        void handleChannelPrivmsg(Client& client, const IrcMessage& message);
+        void handleKick(Client& client, const IrcMessage& message);
+        void handleInvite(Client& client, const IrcMessage& message);
+        void handleTopic(Client& client, const IrcMessage& message);
+        void handleMode(Client& client, const IrcMessage& message);
+        
         static volatile sig_atomic_t stopFlag; // Flag to indicate when to stop the server
 };
 

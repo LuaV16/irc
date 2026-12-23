@@ -3,7 +3,8 @@ SRC = src/main.cpp \
       src/server/Server.cpp \
       src/client/Client.cpp \
       src/commands/Commands.cpp \
-      src/parser/parser.cpp
+      src/parser/parser.cpp \
+	  src/channel/Channel.cpp
 
 OBJ = $(SRC:src/%.cpp=build/%.o)
 CXX = c++

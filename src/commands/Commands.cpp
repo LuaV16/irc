@@ -246,6 +246,30 @@ void Server::handlePrivmsg(const Client &client, const IrcMessage &message)
     }
     // Channel delivery can branch here before the direct nickname lookup.
     const std::string &target = message.params[0];
+
+    if (target[0] == '#')
+    {
+        Channel *channel = findChannel(target);
+
+        if (channel == NULL)
+        {
+            sendNumeric(client, "401", target + " :No such nick/channel");
+            return;
+        }
+
+        if (!channel->hasMember(client.getFd()))
+        {
+            sendNumeric(client, "404", target + " :Cannot send to channel");
+            return;
+        }
+
+        std::string reply = clientPrefix(client) + " PRIVMSG "
+            + target + " :" + message.params[1] + "\r\n";
+
+        broadcastToChannel(*channel, reply, client.getFd());
+        return;
+    }
+
     Client *recipient = findClientByNickname(target);
     if (recipient == NULL)
     {
@@ -257,6 +281,232 @@ void Server::handlePrivmsg(const Client &client, const IrcMessage &message)
     /// unknown descriptor has no effect.
     queueClientOutput(recipient->getFd(), clientPrefix(client) + " PRIVMSG "
         + recipient->getNickname() + " :" + message.params[1] + "\r\n");
+}
+
+void Server::handlePart(Client& client, const IrcMessage& message)
+{
+    if(!client.isRegistered())
+    {
+        sendNumeric(client, "451", ":You have not registered");
+        return ;
+    }
+
+    if(message.params.empty() || message.params[0].empty())
+    {
+        sendNumeric(client, "461", "PART :Not enough parameters");
+        return ;
+    }
+
+    std::string channelName = message.params[0];
+    Channel *channel = findChannel(channelName);
+    if(channel == NULL)
+    {
+        sendNumeric(client, "403", channelName + " :Channel does not exist");
+        return ;
+    }
+
+    if(!channel->hasMember(client.getFd()))
+    {
+        sendNumeric(client, "442", channelName + " :You're not on that channel");
+        return ;
+    }
+
+    std::string prefix = ":" + client.getNickname() + "!" + client.getUsername() + "@localhost";
+    std::string reason = "Leaving";
+    if(message.params.size() >= 2 && !message.params[1].empty())
+        reason = message.params[1];
+    
+    std::string partMessage = prefix + " PART " + channelName + " :" + reason + "\r\n";
+
+    broadcastToChannel(*channel, partMessage, -1);
+
+    channel->removeMember(client.getFd());
+    if(channel->getMembers().empty())
+        removeChannel(channelName);
+
+}
+
+void Server::handleTopic(Client& client, const IrcMessage& message)
+{
+    if(!client.isRegistered())
+    {
+        sendNumeric(client, "451", ":You have not registered");
+        return ;
+    }
+
+    if(message.params.empty() || message.params[0].empty())
+    {
+        sendNumeric(client, "461", "TOPIC :Not enough parameters");
+        return ;
+    }
+
+    std::string channelName = message.params[0];
+    Channel *channel = findChannel(channelName);
+    if(channel == NULL)
+    {
+        sendNumeric(client, "403", channelName + " :Channel does not exist");
+        return ;
+    }
+
+    if(!channel->hasMember(client.getFd()))
+    {
+        sendNumeric(client, "442", channelName + " :You're not on that channel");
+        return ;
+    }
+
+    if(message.params.size() == 1)
+    {
+        if (channel->getTopic().empty())
+            sendNumeric(client, "331", channelName + " :No topic is set");
+        else
+            sendNumeric(client, "332", channelName + " :" + channel->getTopic());
+        return ;
+    }
+
+    if(channel->isTopicRestricted() && !channel->isOperator(client.getFd()))
+    {
+        sendNumeric(client, "482", channelName + " :You're not an operator");
+        return ;
+    }
+
+    std::string newTopic = message.params[1];
+    channel->setTopic(newTopic);
+
+    std::string prefix = ":" + client.getNickname() + "!" + client.getUsername() + "@localhost";
+    std::string topicMessage = prefix + " TOPIC " + channelName + " :" + newTopic + "\r\n";
+    broadcastToChannel(*channel, topicMessage, -1);
+}
+void Server::handleKick(Client& client, const IrcMessage& message)
+{
+    if(!client.isRegistered())
+    {
+        sendNumeric(client, "451", ":You have not registered");
+        return ;
+    }
+
+    if(message.params.size() < 2 || message.params[0].empty() || message.params[1].empty())
+    {
+        sendNumeric(client, "461", "KICK :Not enough parameters");
+        return ;
+    }
+
+    std::string channelName = message.params[0];
+    std::string nickname = message.params[1];
+
+    Channel *channel = findChannel(channelName);
+    if(channel == NULL)
+    {
+        sendNumeric(client, "403", channelName + " :Channel does not exist");
+        return ;
+    }
+
+    if(!channel->hasMember(client.getFd()))
+    {
+        sendNumeric(client, "442", channelName + " :You're not on that channel");
+        return ;
+    }
+
+    if(!channel->isOperator(client.getFd()))
+    {
+        sendNumeric(client, "482", channelName + " :You're not the operator of this channel");
+        return ;
+    }
+
+    Client *target = findClientByNickname(nickname);
+    if(target ==  NULL)
+    {
+        sendNumeric(client, "401", nickname + " :Nick does not exist");
+        return ;
+    }
+
+    if(!channel->hasMember(target->getFd()))
+    {
+        sendNumeric(client, "441", nickname + " " + channelName + " :They are not on that channel");
+        return ;
+    }
+
+    std::string reason = "Kicked";
+    if(message.params.size() >= 3 && message.params[2].empty())
+        reason = message.params[2];
+
+    std::string prefix = ":" + client.getNickname() + "!" + client.getUsername() + "@localhost";
+    std::string kickMessage = prefix + " KICK " + channelName + " " + target->getNickname() + " :" + reason + "\r\n";
+
+    broadcastToChannel(*channel, kickMessage, -1);
+    channel->removeMember(target->getFd());
+    if(channel->getMembers().empty())
+        removeChannel(channelName);
+}
+
+void Server::handleInvite(Client& client, const IrcMessage& message)
+{
+    if (!client.isRegistered())
+    {
+        sendNumeric(client, "451", ":You have not registered");
+        return ;
+    }
+
+    if (message.params.size() < 2
+        || message.params[0].empty()
+        || message.params[1].empty())
+    {
+        sendNumeric(client, "461", "INVITE :Not enough parameters");
+        return ;
+    }
+
+    std::string nickname = message.params[0];
+    std::string channelName = message.params[1];
+
+    Client *target = findClientByNickname(nickname);
+
+    if (target == NULL)
+    {
+        sendNumeric(client, "401", nickname + " :Nick does not exists");
+        return ;
+    }
+
+    Channel *channel = findChannel(channelName);
+
+    if (channel == NULL)
+    {
+        sendNumeric(client, "403", channelName + " :Channel does not exist");
+        return ;
+    }
+
+    if (!channel->hasMember(client.getFd()))
+    {
+        sendNumeric(client, "442",
+            channelName + " :You're not on that channel");
+        return ;
+    }
+
+    if (channel->isInviteOnly()
+        && !channel->isOperator(client.getFd()))
+    {
+        sendNumeric(client, "482",
+            channelName + " :You're not the operator of this channel");
+        return ;
+    }
+
+    if (channel->hasMember(target->getFd()))
+    {
+        sendNumeric(client, "443",
+            nickname + " " + channelName + " :is already on channel");
+        return ;
+    }
+
+    channel->addInvite(target->getFd());
+
+    std::string prefix = ":" + client.getNickname()
+        + "!" + client.getUsername() + "@localhost";
+
+    std::string inviteMessage = prefix + " INVITE "
+        + target->getNickname() + " :" + channelName + "\r\n";
+
+    queueClientOutput(target->getFd(), inviteMessage);
+
+    sendNumeric(client, "341",
+        target->getNickname() + " " + channelName);
 }
 
 /// Pass a parsed message and its originating client. The uppercase command selects PASS,
@@ -276,4 +526,16 @@ void Server::dispatchCommand(Client &client, const IrcMessage &message)
         handlePrivmsg(client, message);
     else if (message.command == "CAP")
         handleCap(client, message);
+    else if (message.command == "JOIN")
+        handleJoin(client, message);
+    else if (message.command == "PART")
+        handlePart(client, message);
+    else if (message.command == "TOPIC")
+        handleTopic(client, message);
+    else if (message.command == "KICK")
+        handleKick(client, message);
+    else if (message.command == "INVITE")
+        handleInvite(client, message);
+    else if (message.command == "MODE")
+        handleMode(client, message);
 }
