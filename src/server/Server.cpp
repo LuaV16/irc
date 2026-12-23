@@ -6,7 +6,7 @@
 /*   By: lvargas- <lvargas-@student.42madrid.com    +#+  +:+       +#+        */
 /*                                                +#+#+#+#+#+   +#+           */
 /*   Created: 2026/11/17 17:33:37 by cdaureo-          #+#    #+#             */
-/*   Updated: 2026/12/23 17:31:12 by lvargas-         ###   ########.fr       */
+/*   Updated: 2026/12/23 17:43:35 by lvargas-         ###   ########.fr       */
 /*                                                                            */
 /* ************************************************************************** */
 
@@ -260,6 +260,15 @@ void Server::handleClientData(int clientFd)
 
         if (!parseLine(line, message))
             continue;
+        if (message.command == "QUIT")
+        {
+            std::string reason = message.params.empty()
+                ? "Client Quit" : message.params[0];
+
+            disconnectClient(clientFd, reason);
+            return;
+        }
+    dispatchCommand(*client, message);    
     }
     if (client->getInputBuffer().size() > 511)
     {

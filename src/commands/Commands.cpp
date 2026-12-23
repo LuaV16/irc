@@ -48,7 +48,7 @@ namespace
 }
 /// Compare two complete nicknames using IRC character equivalence. Use this comparison
 /// for both collision checks and recipient lookup so Ana and ana refer to one client.
-bool sameNickname(const std::string &first, const std::string &second)
+bool Server::sameIrcName(const std::string &first, const std::string &second)
 {
     if (first.size() != second.size())
         return false;
@@ -61,7 +61,7 @@ bool sameNickname(const std::string &first, const std::string &second)
 }
 /// Build the wire prefix :nick!user@ircserv from the stored client identity. The result
     /// includes its leading colon and is ready to prepend to a NICK or PRIVMSG line.
-std::string clientPrefix(const Client &client)
+std::string Server::clientPrefix(const Client &client)
 {
     return ":" + client.getNickname() + "!" + client.getUsername()
         + "@" + serverName;
@@ -175,6 +175,21 @@ void Server::handleNick(Client &client, const IrcMessage &message)
         return;
     }
     const std::string &nick = message.params[0];
+    if (!validNickname(nick))
+    {
+        sendNumeric(client, "432",
+            nick + " :Erroneous nickname");
+        return;
+    }
+
+    Client *owner = findClientByNickname(nick);
+
+    if (owner != NULL && owner != &client)
+    {
+        sendNumeric(client, "433",
+            nick + " :Nickname is already in use");
+        return;
+    }
     if (client.isRegistered() && nick != client.getNickname())
     {
         std::set<int> recipients;
