@@ -3,10 +3,10 @@
 /*                                                        :::      ::::::::   */
 /*   Server.cpp                                         :+:      :+:    :+:   */
 /*                                                    +:+ +:+         +:+     */
-/*   By: djareno <djareno@student.42madrid.com>     +#+  +:+       +#+        */
+/*   By: lvargas- <lvargas-@student.42madrid.com    +#+  +:+       +#+        */
 /*                                                +#+#+#+#+#+   +#+           */
 /*   Created: 2026/11/17 17:33:37 by cdaureo-          #+#    #+#             */
-/*   Updated: 2026/12/18 11:42:55 by djareno          ###   ########.fr       */
+/*   Updated: 2026/12/23 17:31:12 by lvargas-         ###   ########.fr       */
 /*                                                                            */
 /* ************************************************************************** */
 
@@ -179,41 +179,34 @@ void Server::acceptNewConnection()
 
 /// Close an active socket, log reason and remove its client and poll entries. Its nickname
 /// becomes available immediately. Discard any pointer to the removed client.
-void Server::disconnectClient(int clientFd, const std::string &reason)
+void Server::disconnectClient(int clientFd,
+    const std::string &reason)
 {
+    Client *client = getClient(clientFd);
+
+    if (client == NULL)
+        return;
+
     std::cout << "[ Client " << clientFd
-              << " disconnected: " << reason << " ]" << std::endl;
+              << " disconnected: " << reason << " ]"
+              << std::endl;
 
-    std::string nick;
+    std::string msg = clientPrefix(*client)
+        + " QUIT :" + reason + "\r\n";
 
-    for (std::vector<Client>::iterator c = clientList.begin();
-         c != clientList.end(); ++c)
-    {
-        if (c->getFd() == clientFd)
-        {
-            nick = c->getNickname();
-            break;
-        }
-    }
-
-    std::string msg = ":" + nick + " QUIT :" + reason + "\r\n";
+    std::set<int> recipients;
 
     for (std::vector<Channel>::iterator it = channelList.begin();
          it != channelList.end();)
     {
-        std::vector<int> members = it->getMembers();
-
-        if (std::find(members.begin(), members.end(), clientFd) != members.end())
+        if (it->hasMember(clientFd))
         {
-            for (std::vector<int>::iterator member = members.begin();
-                 member != members.end(); ++member)
-            {
-                if (*member != clientFd)
-                    send(*member, msg.c_str(), msg.size(), 0);
-            }
+            const std::vector<int> &members = it->getMembers();
 
-            it->removeMember(clientFd);
+            recipients.insert(members.begin(), members.end());
         }
+
+        it->removeMember(clientFd);
 
         if (it->getMembers().empty())
             it = channelList.erase(it);
@@ -221,10 +214,15 @@ void Server::disconnectClient(int clientFd, const std::string &reason)
             ++it;
     }
 
+    recipients.erase(clientFd);
+
+    for (std::set<int>::const_iterator it = recipients.begin();
+         it != recipients.end(); ++it)
+    {
+        queueClientOutput(*it, msg);
+    }
+
     close(clientFd);
-    /// Remove the descriptor from both clientList and the poll set. The caller closes the
-    /// socket separately. Erasing a vector entry invalidates references to it and to later
-    /// entries.
     removeClientFd(clientFd);
 }
 
@@ -250,19 +248,23 @@ void Server::handleClientData(int clientFd)
     client->appendInputBuffer(std::string(buffer, bytesRead));
     while (client->hasCompleteLine())
     {
-        IrcMessage message;
-        // A line can contain a PASS argument. Keep raw input out of the log.
-        if (!parseLine(client->getCompleteLine(), message))
-            continue;
-        if (message.command == "QUIT")
-        {
-            std::string reason = message.params.empty() ? "Client Quit" : message.params[0];
+        std::string line = client->getCompleteLine();
 
-            // Erasing the client invalidates this pointer. Return immediately after closing.
-            disconnectClient(clientFd, reason);
+        if (line.size() > 510)
+        {
+            disconnectClient(clientFd, "IRC line too long");
             return;
         }
-        dispatchCommand(*client, message);
+
+        IrcMessage message;
+
+        if (!parseLine(line, message))
+            continue;
+    }
+    if (client->getInputBuffer().size() > 511)
+    {
+        disconnectClient(clientFd, "Input buffer too large");
+        return;
     }
 }
 
@@ -412,7 +414,7 @@ Channel *Server::findChannel(const std::string& name)
 {
     for(size_t i = 0; i < channelList.size(); i++)
     {
-        if(channelList[i].getName() == name)
+        if (sameIrcName(channelList[i].getName(), name))
             return &channelList[i];
     }
     return NULL;
@@ -422,7 +424,7 @@ void Server::removeChannel(const std::string& name)
 {
     for (size_t i = 0; i < channelList.size(); i++)
     {
-        if (channelList[i].getName() == name)
+        if (sameIrcName(channelList[i].getName(), name))
         {
             if (channelList[i].getMembers().empty())
                 channelList.erase(channelList.begin() + i);

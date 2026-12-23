@@ -19,6 +19,7 @@
 # include <cctype>
 # include <sstream>
 # include <algorithm>
+#include <set>
 
 
 # define GRE "\033[1;32m"
@@ -77,7 +78,8 @@ class Server {
         std::vector<pollfd> pollFds;
         std::vector<Client> clientList;
         std::vector<Channel> channelList;
-
+        static std::string clientPrefix(const Client &client);
+        static bool sameIrcName(const std::string &first, const std::string &second);
         /// Close an active socket, log reason and remove its client and poll entries. Its
         /// nickname becomes available immediately. Discard any pointer to the removed
         /// client.

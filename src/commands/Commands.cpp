@@ -43,27 +43,28 @@ namespace
         return c;
     }
 
-    /// Compare two complete nicknames using IRC character equivalence. Use this comparison
-    /// for both collision checks and recipient lookup so Ana and ana refer to one client.
-    bool sameNickname(const std::string &first, const std::string &second)
+    
+    
+}
+/// Compare two complete nicknames using IRC character equivalence. Use this comparison
+/// for both collision checks and recipient lookup so Ana and ana refer to one client.
+bool sameNickname(const std::string &first, const std::string &second)
+{
+    if (first.size() != second.size())
+        return false;
+    for (size_t i = 0; i < first.size(); i++)
     {
-        if (first.size() != second.size())
+        if (foldNicknameChar(first[i]) != foldNicknameChar(second[i]))
             return false;
-        for (size_t i = 0; i < first.size(); i++)
-        {
-            if (foldNicknameChar(first[i]) != foldNicknameChar(second[i]))
-                return false;
-        }
-        return true;
     }
-
-    /// Build the wire prefix :nick!user@ircserv from the stored client identity. The result
+    return true;
+}
+/// Build the wire prefix :nick!user@ircserv from the stored client identity. The result
     /// includes its leading colon and is ready to prepend to a NICK or PRIVMSG line.
-    std::string clientPrefix(const Client &client)
-    {
-        return ":" + client.getNickname() + "!" + client.getUsername()
-            + "@" + serverName;
-    }
+std::string clientPrefix(const Client &client)
+{
+    return ":" + client.getNickname() + "!" + client.getUsername()
+        + "@" + serverName;
 }
 
 /// Pass a nonempty nickname to search all connected clients, including those still
@@ -73,7 +74,7 @@ Client *Server::findClientByNickname(const std::string &nickname)
 {
     for (size_t i = 0; i < clientList.size(); i++)
     {
-        if (sameNickname(clientList[i].getNickname(), nickname))
+        if (sameIrcName(clientList[i].getNickname(), nickname))
             return &clientList[i];
     }
     return NULL;
@@ -174,25 +175,36 @@ void Server::handleNick(Client &client, const IrcMessage &message)
         return;
     }
     const std::string &nick = message.params[0];
-    if (!validNickname(nick))
-    {
-        sendNumeric(client, "432", nick + " :Erroneous nickname");
-        return;
-    }
-    Client *owner = findClientByNickname(nick);
-    if (owner != NULL && owner != &client)
-    {
-        sendNumeric(client, "433", nick + " :Nickname is already in use");
-        return;
-    }
-    // Use the old nickname in the prefix so the client can identify the rename.
     if (client.isRegistered() && nick != client.getNickname())
-        queueClientOutput(client.getFd(), clientPrefix(client) + " NICK :" + nick + "\r\n");
+    {
+        std::set<int> recipients;
+
+        recipients.insert(client.getFd());
+
+        for (size_t i = 0; i < channelList.size(); ++i)
+        {
+            if (channelList[i].hasMember(client.getFd()))
+            {
+                const std::vector<int> &members =
+                    channelList[i].getMembers();
+
+                recipients.insert(members.begin(), members.end());
+            }
+        }
+
+        std::string reply = clientPrefix(client)
+            + " NICK :" + nick + "\r\n";
+
+        for (std::set<int>::const_iterator it = recipients.begin();
+            it != recipients.end(); ++it)
+        {
+            queueClientOutput(*it, reply);
+        }
+    }
+
     client.setNickname(nick);
-    /// Call after accepting PASS, NICK or USER, and again after CAP END. When all
-    /// credentials are ready and negotiation has ended, mark the client registered and
-    /// queue 001 once. Earlier calls leave the client waiting.
     completeRegistration(client);
+
 }
 
 /// Expect USER <username> <mode> <unused> :<real name>. Store the first parameter and
@@ -271,7 +283,7 @@ void Server::handlePrivmsg(const Client &client, const IrcMessage &message)
     }
 
     Client *recipient = findClientByNickname(target);
-    if (recipient == NULL)
+    if (recipient == NULL || !recipient->isRegistered())
     {
         sendNumeric(client, "401", target + " :No such nick/channel");
         return;
@@ -426,7 +438,7 @@ void Server::handleKick(Client& client, const IrcMessage& message)
     }
 
     std::string reason = "Kicked";
-    if(message.params.size() >= 3 && message.params[2].empty())
+    if(message.params.size() >= 3 && !message.params[2].empty())
         reason = message.params[2];
 
     std::string prefix = ":" + client.getNickname() + "!" + client.getUsername() + "@localhost";
@@ -459,7 +471,7 @@ void Server::handleInvite(Client& client, const IrcMessage& message)
 
     Client *target = findClientByNickname(nickname);
 
-    if (target == NULL)
+    if (target == NULL || !target->isRegistered())
     {
         sendNumeric(client, "401", nickname + " :Nick does not exists");
         return ;
@@ -538,4 +550,7 @@ void Server::dispatchCommand(Client &client, const IrcMessage &message)
         handleInvite(client, message);
     else if (message.command == "MODE")
         handleMode(client, message);
+    else
+        sendNumeric(client, "421", message.command + ":Unknown command");
+
 }
